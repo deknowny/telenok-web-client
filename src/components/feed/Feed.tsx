@@ -1,5 +1,5 @@
 // The Телёнок feed, one component for both places it lives: the «Лента» section of the web client
-// and the feed Mini App. Web A's own parts: the tabs «Новое | Подписки | Мои» and the topic chips (TabList), the infinite
+// and the feed Mini App. Web A's own parts: the tabs «Новое | Подписки | Мои» (TabList), the infinite
 // list (InfiniteScroll), the header buttons, the menu (DropdownMenu/Menu/MenuItem), the round
 // «написать» button (FloatingActionButton), the spinner. Posts are drawn as channel messages
 // (FeedPost), comments as a discussion thread (FeedComments).
@@ -9,6 +9,7 @@ import {
 } from '../../lib/teact/teact';
 
 import type { ReportReason } from './api';
+import type { NativeSource } from './native';
 import type {
   FeedEmpty, FeedImage, FeedPost as FeedPostType, FeedScope, MineWeek,
 } from './types';
@@ -17,11 +18,11 @@ import { LoadMoreDirection } from '../../types';
 import { IS_TOUCH_ENV } from '../../util/browser/windowEnvironment';
 import buildClassName from '../../util/buildClassName';
 import {
-  deletePost, endImpressions, FeedUnavailableError, fetchFeed, fetchMyPosts, flushEvents, isSignedIn, reportPost,
+  deletePost, endImpressions, FeedUnavailableError, fetchFeed, fetchMyPosts, isSignedIn, reportPost,
   signal, trackVisibility,
 } from './api';
 import {
-  commentsLabel, isPersonPost, personUrl, postLink, postTopic, shareLink,
+  commentsLabel, isPersonPost, personUrl, postLink, shareLink,
 } from './helpers';
 import {
   BOT, closeMiniApp, haptic, openExternalLink, openMessengerLink, setNativeBack,
@@ -51,6 +52,8 @@ type OwnProps = {
   variant: FeedVariant;
   initialScreen?: 'feed' | 'mine' | 'connect';
   onClose?: NoneToVoidFunction;
+  /** The signed-in web client: channels' posts with Telegram's own reactions and views. */
+  native?: NativeSource;
 };
 
 type TabState = {
@@ -122,10 +125,10 @@ function copyText(text: string) {
   }
 }
 
-const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
+const Feed = ({
+  variant, initialScreen = 'feed', onClose, native,
+}: OwnProps) => {
   const [activeTab, setActiveTab] = useState(savedTab);
-  /** The topic chip of each tab; undefined is «Все». */
-  const [topicOf, setTopicOf] = useState<(string | undefined)[]>([undefined, undefined, undefined]);
   const [tabs, setTabs] = useState<TabState[]>([EMPTY_TAB, EMPTY_TAB, EMPTY_TAB]);
   const [screen, setScreen] = useState<Screen>({ kind: initialScreen } as Screen);
   const [title, setTitle] = useState(TITLE);
@@ -170,12 +173,19 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
     setTabs(next);
   }, []);
 
+  /** A page of a tab: «Подписки» of a signed-in reader come from their own Telegram channels. */
+  const pageOf = useCallback((index: number, cursor?: string) => (
+    SCOPES[index] === 'subscriptions' && native?.subscriptions
+      ? native.subscriptions(cursor, 12)
+      : fetchFeed(SCOPES[index], cursor)
+  ), [native]);
+
   const loadMore = useCallback(async (index: number) => {
     const tab = tabsRef.current[index];
     if (tab.isLoading || tab.isDone || tab.error === 'unavailable') return;
     patchTab(index, { isLoading: true, error: undefined });
     try {
-      const page = await fetchFeed(SCOPES[index], tab.cursor);
+      const page = await pageOf(index, tab.cursor);
       const known = new Set(tabsRef.current[index].posts.map((p) => p.id));
       const fresh = (page.items || []).filter((p) => !known.has(p.id));
       patchTab(index, {
@@ -189,7 +199,7 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
     } catch (err) {
       patchTab(index, { isLoading: false, error: err instanceof FeedUnavailableError ? 'unavailable' : 'failed' });
     }
-  }, [patchTab]);
+  }, [patchTab, pageOf]);
 
   const restart = useCallback((index: number) => {
     endImpressions();
@@ -206,7 +216,7 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
   const refresh = useCallback(async (index: number) => {
     endImpressions();
     try {
-      const page = await fetchFeed(SCOPES[index]);
+      const page = await pageOf(index);
       patchTab(index, {
         posts: page.items || [],
         cursor: page.next_cursor || undefined,
@@ -219,7 +229,7 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
     } catch {
       showToast('Не удалось обновить');
     }
-  }, [patchTab, showToast]);
+  }, [patchTab, showToast, pageOf]);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const pullRef = useRef<HTMLDivElement>();
@@ -279,29 +289,6 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
     haptic(liked ? 'light' : 'select');
     replacePost({ ...post, liked, stats: { ...post.stats, likes: Math.max(0, post.stats.likes + (liked ? 1 : -1)) } });
   }, [replacePost, showToast]);
-
-  /** Follow or stop following the author in Телёнок: their posts are the «Подписки» tab. */
-  const handleFollow = useCallback((post: FeedPostType) => {
-    if (!isSignedIn()) {
-      showToast('Откройте ленту в Telegram');
-      return;
-    }
-    const following = !post.following;
-    signal(following ? 'subscribe' : 'unsubscribe', post);
-    void flushEvents(); // the «Подписки» tab reads the list from the server
-    haptic(following ? 'light' : 'select');
-    const authorId = post.author.id;
-    const subscriptions = SCOPES.indexOf('subscriptions');
-    tabsRef.current = tabsRef.current.map((t, i) => (i === subscriptions && i !== activeTab ? EMPTY_TAB : {
-      ...t,
-      posts: t.posts.map((p) => (p.author.id === authorId ? { ...p, following } : p)),
-    }));
-    setTabs(tabsRef.current);
-    if (screen.kind === 'thread' && screen.post.author.id === authorId) {
-      setScreen({ kind: 'thread', post: { ...screen.post, following } });
-    }
-    showToast(following ? 'Вы подписаны' : 'Вы отписались');
-  }, [activeTab, screen, showToast]);
 
   const handleOpenChannel = useCallback((post: FeedPostType) => {
     const link = postLink(post) || personUrl(post);
@@ -387,7 +374,9 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
     if (postLink(post) || personUrl(post)) list.push({ id: 'copy-link', text: 'Копировать ссылку', icon: 'link' });
     if (shareLink(post)) list.push({ id: 'forward', text: 'Переслать', icon: 'forward' });
     if (post.own) list.push({ id: 'delete', text: 'Удалить', isDestructive: true, icon: 'delete' });
-    else if (isSignedIn()) list.push({ id: 'report', text: 'Пожаловаться', isDestructive: true, icon: 'flag' });
+    else if (isSignedIn() && !post.tg_chat_id) {
+      list.push({ id: 'report', text: 'Пожаловаться', isDestructive: true, icon: 'flag' });
+    }
     return list;
   };
 
@@ -444,7 +433,7 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
         onMenu={handleMenu}
         onExpand={handleExpand}
         onVisibility={handleVisibility}
-        onFollow={isSignedIn() && !isMine ? handleFollow : undefined}
+        native={native}
       />
     );
   };
@@ -460,6 +449,10 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
   }
 
   function renderSubscriptionsEmpty(empty?: FeedEmpty) {
+    // Signed in: «Подписки» are the reader's own channels, as in iOS
+    if (native?.subscriptions) {
+      return renderState('Здесь будут ваши каналы', 'Новые посты каналов, на которые вы подписаны.');
+    }
     if (empty?.kind === 'guest') return renderState('Подписки', empty.text);
     if (empty?.kind === 'no_posts') return renderState('Пока тихо', empty.text);
     return renderState(
@@ -503,34 +496,6 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
     ));
   }
 
-  /** The topics of the tab's posts in their order, as the iOS chips; the chosen one filters the list. */
-  const tabTopics = (posts: FeedPostType[]) => {
-    const list: string[] = [];
-    posts.forEach((p) => {
-      const t = postTopic(p);
-      if (t && !list.includes(t)) list.push(t);
-    });
-    return list;
-  };
-
-  const chooseTopic = useCallback((index: number, topic?: string) => {
-    haptic('select');
-    setTopicOf((list) => list.map((t, i) => (i === index ? topic : t)));
-    scrollRef.current?.scrollTo({ top: 0 });
-  }, []);
-
-  function renderTopics(topics: string[], chosen?: string) {
-    if (!topics.length) return undefined;
-    return (
-      <TabList
-        className="feed-topics"
-        tabs={[{ title: 'Все' }, ...topics.map((t) => ({ title: t }))]}
-        activeTab={chosen ? topics.indexOf(chosen) + 1 : 0}
-        onSwitchTab={(i) => chooseTopic(activeTab, i ? topics[i - 1] : undefined)}
-      />
-    );
-  }
-
   function renderSourceLink() {
     const sourceUrl = variant === 'miniapp' ? SOURCE_URL.miniapp : SOURCE_URL.web;
     return (
@@ -543,9 +508,7 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
   function renderFeedList() {
     const tab = tabs[activeTab];
     const scope = SCOPES[activeTab];
-    const topics = tabTopics(tab.posts);
-    const topic = topicOf[activeTab] && topics.includes(topicOf[activeTab]) ? topicOf[activeTab] : undefined;
-    const posts = topic ? tab.posts.filter((p) => postTopic(p) === topic) : tab.posts;
+    const { posts } = tab;
     let footer;
     if (tab.error === 'unavailable') {
       footer = renderState('Подписки скоро появятся');
@@ -573,7 +536,7 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
         );
     } else if (tab.isDone && scope !== 'mine') {
       footer = <div className="feed-service">Вы посмотрели всё новое</div>;
-    } else if (tab.isDone && variant === 'miniapp') {
+    } else if (tab.isDone && variant !== 'column') {
       // The Mini App's header has no menu (as the iOS feed): connecting a channel is here, under the reader's posts
       footer = (
         <button
@@ -629,6 +592,7 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
             onOpenMedia={handleOpenMedia}
             onMenu={handleMenu}
             onExpand={handleExpand}
+            native={native}
           />
           <FeedComments post={post} onTitle={setTitle} />
         </div>
@@ -734,7 +698,8 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
             <i className={buildClassName('icon', showBack ? 'icon-arrow-left' : 'icon-close')} />
           </Button>
         )}
-        {screen.kind === 'feed' && variant !== 'miniapp' && (
+        {/* No menu of our own in the header (iOS has none): «Подключить канал» is under «Мои» */}
+        {screen.kind === 'feed' && variant === 'column' && (
           <DropdownMenu className="feed-menu" trigger={MenuTrigger} positionX="left" autoClose>
             <MenuItem icon="channel" onClick={() => openScreen({ kind: 'connect' }, 'Подключить канал')}>
               Подключить канал
@@ -769,7 +734,6 @@ const Feed = ({ variant, initialScreen = 'feed', onClose }: OwnProps) => {
             <i className="icon icon-edit" />
           </button>
         )}
-        {screen.kind === 'feed' && renderTopics(tabTopics(tabs[activeTab].posts), topicOf[activeTab])}
       </div>
       <div className="feed-body">
         {screen.kind === 'feed' && (

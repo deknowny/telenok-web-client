@@ -64,6 +64,7 @@ import captureEscKeyListener from '../../util/captureEscKeyListener';
 import { waitForTransitionEnd } from '../../util/cssAnimationEndListeners';
 import { isUserId } from '../../util/entities/ids';
 import { resolveTransitionName } from '../../util/resolveTransitionName';
+import nativeTelegram from '../feed/nativeTelegram';
 import getHasMiddleFooter, { getHasFooterActionBar } from './helpers/getHasMiddleFooter';
 import { measureFooterContentHeight, syncMessageListBottomReserve } from './helpers/messageListReserves';
 
@@ -604,7 +605,7 @@ function MiddleColumn({
       {/* Телёнок: with no chat open the middle is the feed, the chats beside it */}
       {!renderingChatId && !isMobile && (
         <div className="middle-feed">
-          <Feed variant="page" />
+          <Feed variant="page" native={nativeTelegram} />
         </div>
       )}
       {Boolean(renderingChatId && renderingThreadId) && (

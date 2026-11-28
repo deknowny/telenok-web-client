@@ -21,6 +21,7 @@ import { IS_TOUCH_ENV } from '../../util/browser/windowEnvironment';
 import captureEscKeyListener from '../../util/captureEscKeyListener';
 import { resolveTransitionName } from '../../util/resolveTransitionName';
 import { captureControlledSwipe } from '../../util/swipeController';
+import nativeTelegram from '../feed/nativeTelegram';
 import { isComposerHasSelection } from '../middle/composer/helpers/selection';
 
 import useFoldersReducer from '../../hooks/reducers/useFoldersReducer';
@@ -577,7 +578,7 @@ function LeftColumn({
           />
         );
       case ContentType.TelenokFeed:
-        return <Feed variant="column" onClose={handleReset} />;
+        return <Feed variant="column" onClose={handleReset} native={nativeTelegram} />;
       default:
         return (
           <LeftMain

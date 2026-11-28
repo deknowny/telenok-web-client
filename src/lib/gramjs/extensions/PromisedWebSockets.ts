@@ -6,6 +6,72 @@ const closeError = new Error('WebSocket was closed');
 const CONNECTION_TIMEOUT = 3000;
 const MAX_TIMEOUT = 30000;
 
+// Телёнок: MTProto goes through our relay first (wss://edge.telenok.me/apiws…), Telegram's own web DCs
+// are the fallback. A DC whose relay failed is tried directly for a while, then the relay again.
+const IS_EDGE_ENABLED = import.meta.env.TG_TELENOK_WS_EDGE === '1';
+const EDGE_ORIGIN = 'wss://edge.telenok.me';
+const EDGE_TIMEOUT = 4000;
+const EDGE_DOWN_MS = 5 * 60 * 1000;
+/** A relay session dropping (1006/1011) this soon after opening counts against the relay. */
+const EDGE_EARLY_DROP_MS = 15000;
+const EDGE_EARLY_DROPS = 2;
+const RE_WEB_DC = /^zws([1-5])(-1)?\.web\.telegram\.org$/;
+
+const edgeDownUntil = new Map<string, number>();
+const edgeEarlyDrops = new Map<string, number>();
+
+/** The relay's address for a web DC (`zws2-1.web.telegram.org`, premium → `/apiws_premium/2-1`). */
+export function getEdgeLink(ip: string, isTestServer: boolean, isPremium: boolean) {
+  if (!IS_EDGE_ENABLED || isTestServer) return undefined;
+  const match = ip.match(RE_WEB_DC);
+  if (!match) return undefined;
+  const key = `${match[1]}${match[2] || ''}${isPremium ? 'p' : ''}`;
+  return { key, url: `${EDGE_ORIGIN}/apiws${isPremium ? '_premium' : ''}/${match[1]}${match[2] || ''}` };
+}
+
+export function isEdgeDown(key: string, now = Date.now()) {
+  return (edgeDownUntil.get(key) || 0) > now;
+}
+
+export function markEdgeDown(key: string, now = Date.now()) {
+  edgeDownUntil.set(key, now + EDGE_DOWN_MS);
+  edgeEarlyDrops.delete(key);
+}
+
+/** Opens a socket; rejects on an error, a close or the timeout before it opens. */
+function openSocket(url: string, timeoutMs: number): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url, 'binary');
+    socket.binaryType = 'arraybuffer';
+    let isSettled = false;
+    const cleanup = () => {
+      isSettled = true;
+      clearTimeout(timer);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      socket.close();
+      reject(new Error('relay timeout'));
+    }, timeoutMs);
+    // The handlers are replaced by adopt() on success; after settling they do nothing
+    socket.onopen = () => {
+      if (isSettled) return;
+      cleanup();
+      resolve(socket);
+    };
+    socket.onerror = () => {
+      if (isSettled) return;
+      cleanup();
+      reject(new Error('relay error'));
+    };
+    socket.onclose = () => {
+      if (isSettled) return;
+      cleanup();
+      reject(new Error('relay closed'));
+    };
+  });
+}
+
 export default class PromisedWebSockets {
   private readonly mutex = new Mutex();
 
@@ -86,7 +152,51 @@ export default class PromisedWebSockets {
     }
   }
 
-  connect(port: number, ip: string, isTestServer = false, isPremium = false) {
+  connect(port: number, ip: string, isTestServer = false, isPremium = false): Promise<unknown> {
+    const edge = getEdgeLink(ip, isTestServer, isPremium);
+    if (!edge || isEdgeDown(edge.key)) return this.connectDirect(port, ip, isTestServer, isPremium);
+    return openSocket(edge.url, EDGE_TIMEOUT).then(
+      (socket) => this.adopt(socket, edge.url, edge.key),
+      () => {
+        markEdgeDown(edge.key);
+        return this.connectDirect(port, ip, isTestServer, isPremium);
+      },
+    );
+  }
+
+  /** A relay socket already open: the same handling as a direct one. */
+  private adopt(socket: WebSocket, url: string, key: string) {
+    this.stream = new Uint8Array(0);
+    this.canRead = new Promise((resolve) => {
+      this.resolveRead = resolve;
+    });
+    this.closed = false;
+    this.website = url;
+    this.client = socket;
+    const openedAt = Date.now();
+    socket.onerror = (error) => {
+      // eslint-disable-next-line no-console
+      console.error('WebSocket error', error);
+    };
+    socket.onclose = (event) => {
+      if ((event.code === 1006 || event.code === 1011) && Date.now() - openedAt < EDGE_EARLY_DROP_MS) {
+        const drops = (edgeEarlyDrops.get(key) || 0) + 1;
+        if (drops >= EDGE_EARLY_DROPS) markEdgeDown(key);
+        else edgeEarlyDrops.set(key, drops);
+      }
+      this.resolveRead?.(false);
+      this.closed = true;
+      this.disconnectedCallback?.();
+    };
+    self.addEventListener('offline', () => {
+      this.close();
+      this.resolveRead?.(false);
+    });
+    this.receive();
+    return Promise.resolve(this);
+  }
+
+  connectDirect(port: number, ip: string, isTestServer = false, isPremium = false) {
     this.stream = new Uint8Array(0);
     this.canRead = new Promise((resolve) => {
       this.resolveRead = resolve;

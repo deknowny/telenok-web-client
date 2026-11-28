@@ -90,6 +90,8 @@ export interface FeedPost {
   following?: boolean;
   /** «Мои» (GET /v1/feed/mine): what readers did with the post in Телёнок. */
   activity?: PostActivity;
+  /** A post read from the reader's own Telegram channel (the web client's «Подписки»): its chat. */
+  tg_chat_id?: string;
 }
 
 /** What readers did with a post in Телёнок's clients (the author's own reading left out). */

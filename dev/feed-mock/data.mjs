@@ -138,7 +138,7 @@ export const POSTS = [
     media: { photo: { _0: img('coffee') } }, stats: stats(4210, 186, 23, 12),
     reason: { kind: 'nearby', text: '' }, topics: [], score: 1,
     discussion: { group_id: 2000000001, top_message_id: 5100 }, liked: false,
-    reaction_counts: { '❤': 120, '🔥': 41, '👍': 19 }, top_commenters: [people[0], people[1], people[3]],
+    reaction_counts: { '❤': 120 }, top_commenters: [people[0], people[1], people[3]],
   },
   {
     id: '102', author: KAZAN, channel_message_id: 3301, published_at: ago(70), text: t2,
@@ -146,7 +146,7 @@ export const POSTS = [
     media: { album: { _0: [img('river'), img('bridge', 1000, 1000), img('city', 1000, 1000)] } },
     stats: stats(18900, 954, 64, 210), reason: { kind: 'trending', text: '' }, topics: [], score: 1,
     discussion: { group_id: 2000000002, top_message_id: 7000 }, liked: true,
-    reaction_counts: { '❤': 610, '👍': 280, '😍': 64 }, top_commenters: [people[2], people[4]],
+    reaction_counts: { '❤': 610 }, top_commenters: [people[2], people[4]],
   },
   {
     id: '103', author: RUN, channel_message_id: 98, published_at: ago(190), text: t3 + longTail,
@@ -157,7 +157,7 @@ export const POSTS = [
     ],
     media: null, stats: stats(2300, 77, 9), reason: { kind: 'topic', text: '' }, topics: [], score: 1,
     discussion: { group_id: 2000000003, top_message_id: 900 }, liked: false,
-    reaction_counts: { '❤': 50, '💪': 27 }, top_commenters: [],
+    reaction_counts: { '❤': 50 }, top_commenters: [],
   },
   {
     id: '104', author: KINO, channel_message_id: 450, published_at: ago(60 * 26), text: t4,
@@ -165,7 +165,7 @@ export const POSTS = [
     media: { video: { _0: { url: '/mock/none.mp4', poster: img('film', 1280, 720), duration: 94 } } },
     stats: stats(7600, 310, 0), reason: { kind: 'similar', text: '' }, topics: [], score: 1,
     discussion: null, liked: false,
-    reaction_counts: { '🔥': 200, '👏': 110 }, top_commenters: [],
+    reaction_counts: {}, top_commenters: [],
   },
   {
     id: '105', author: IT, channel_message_id: 77, published_at: ago(60 * 30), text: t5,
@@ -183,7 +183,7 @@ export const POSTS = [
     },
     stats: stats(1500, 64, 4), reason: { kind: 'topic', text: '' }, topics: [], score: 1,
     discussion: { group_id: 2000000005, top_message_id: 300 }, liked: false,
-    reaction_counts: { '👍': 40, '🤔': 12 }, top_commenters: [people[5]],
+    reaction_counts: {}, top_commenters: [people[5]],
   },
   {
     id: '106', author: SOUP, channel_message_id: 15, published_at: ago(60 * 50), text: t6,
@@ -215,7 +215,7 @@ export const POSTS = [
     entities: [], all_entities: [], media: { photo: { _0: img('forest', 1200, 700) } },
     stats: stats(9100, 402, 12), reason: { kind: 'nearby', text: '' }, topics: [], score: 1,
     discussion: { group_id: 2000000002, top_message_id: 6990 }, liked: false,
-    reaction_counts: { '❤': 300, '👍': 102 }, top_commenters: [people[1], people[4], people[5]],
+    reaction_counts: { '❤': 300 }, top_commenters: [people[1], people[4], people[5]],
   },
 ];
 

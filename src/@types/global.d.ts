@@ -12,6 +12,7 @@ declare module 'virtual:git-info' {
 interface ImportMetaEnv {
   readonly TG_APP_ENV: string;
   readonly TG_TELENOK_FEED_API?: string;
+  readonly TG_TELENOK_WS_EDGE?: string;
   readonly TG_APP_NAME?: string;
   readonly TG_APP_TITLE: string;
   readonly TG_PUBLIC_URL: string;

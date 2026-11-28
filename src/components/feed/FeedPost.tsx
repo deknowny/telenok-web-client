@@ -5,12 +5,13 @@
 
 import { memo, useEffect, useRef, useState } from '../../lib/teact/teact';
 
+import type { NativeInfo, NativeSource } from './native';
 import type { FeedImage, FeedPost as FeedPostType } from './types';
 
 import buildClassName from '../../util/buildClassName';
 import {
   authorLine, collapsePoint, colorIndex, commentsLabel, cutEntities, formatCount, formatDuration, formatStamp,
-  isPersonPost, placeholderGradient, plural, postTopic, reactionPills, withoutTrailingTags,
+  isPersonPost, placeholderGradient, plural, postTopic, withoutTrailingTags,
 } from './helpers';
 import renderEntities from './renderEntities';
 
@@ -36,8 +37,8 @@ type OwnProps = {
   onMenu: (post: FeedPostType) => void;
   onExpand: (post: FeedPostType) => void;
   onVisibility?: (post: FeedPostType, position: number, fraction: number) => void;
-  /** «Подписаться» in the header while the reader does not follow the author. */
-  onFollow?: (post: FeedPostType) => void;
+  /** Signed in to Telegram (the web client): the post's own reactions, views and «edited». */
+  native?: NativeSource;
 };
 
 const LONG_PRESS_MS = 480;
@@ -75,7 +76,10 @@ function Picture({
   image, ratio, className, onClick,
 }: { image: FeedImage; ratio?: number; className?: string; onClick?: () => void }) {
   const [isLoaded, setIsLoaded] = useState(false);
-  const r = ratio || Math.min(2.2, Math.max(0.8, image.width / Math.max(1, image.height)));
+  // As iOS 100031 (placeWide): a single picture is shown whole; its box takes the picture's shape, at most as
+  // tall as it is wide and no flatter than 0.3, and a picture of another shape sits in it over its blurred copy
+  const isWhole = !ratio;
+  const r = ratio || Math.min(1 / 0.3, Math.max(1, image.width / Math.max(1, image.height)));
   const gradient = placeholderGradient(image.placeholder);
   return (
     <div
@@ -85,9 +89,12 @@ function Picture({
       role="button"
       aria-label="Открыть фото"
     >
+      {isWhole && (
+        <span className="feed-picture-backdrop" style={`background-image: url("${image.url}")`} aria-hidden />
+      )}
       <img
         src={image.url}
-        className={buildClassName('full-media', 'feed-fade', isLoaded && 'feed-fade-shown')}
+        className={buildClassName('full-media', 'feed-fade', isLoaded && 'feed-fade-shown', isWhole && 'feed-whole')}
         alt=""
         loading="lazy"
         decoding="async"
@@ -100,7 +107,7 @@ function Picture({
 
 const FeedPost = ({
   post, position, isFull, noComments,
-  onLike, onOpenComments, onOpenChannel, onOpenMedia, onMenu, onExpand, onVisibility, onFollow,
+  onLike, onOpenComments, onOpenChannel, onOpenMedia, onMenu, onExpand, onVisibility, native,
 }: OwnProps) => {
   const ref = useRef<HTMLDivElement>();
   const [isExpanded, setIsExpanded] = useState(Boolean(isFull));
@@ -116,6 +123,44 @@ const FeedPost = ({
   }, [onVisibility, post, position]);
 
   const isLive = !post.status || post.status === 'visible';
+
+  // A channel's post read with the reader's own Telegram session, as the iOS feed does
+  const [nativeInfo, setNativeInfo] = useState<NativeInfo | undefined>();
+  const [isJoinRequested, setIsJoinRequested] = useState(false);
+  useEffect(() => {
+    if (!native || !isLive || isPersonPost(post)) return undefined;
+    let isCurrent = true;
+    void native.load(post).then((info) => {
+      if (isCurrent) setNativeInfo(info);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [native, post, isLive]);
+
+  const react = (emoji: string, isChosen: boolean) => {
+    if (!native || !nativeInfo) return;
+    // At once on the card, then Telegram's own numbers
+    const others = nativeInfo.reactions.filter((r) => r.emoji !== emoji);
+    const was = nativeInfo.reactions.find((r) => r.emoji === emoji);
+    const count = Math.max(0, (was?.count || 0) + (isChosen ? -1 : 1));
+    setNativeInfo({
+      ...nativeInfo,
+      reactions: (count ? [...others, { emoji, count, chosen: !isChosen }] : others).sort((a, b) => b.count - a.count),
+    });
+    void native.react(post, emoji, isChosen).then((info) => {
+      if (info) setNativeInfo(info);
+    });
+  };
+  const like = (onlyLike?: boolean) => {
+    if (!nativeInfo) {
+      onLike(post, onlyLike);
+      return;
+    }
+    const heart = nativeInfo.reactions.find((r) => r.emoji === '❤' || r.emoji === '❤️');
+    if (onlyLike && heart?.chosen) return;
+    react(heart?.emoji || '❤', Boolean(heart?.chosen));
+  };
   const media = post.media;
   // The hashtags at the end go: the first one is the topic under the author's name, as iOS
   const topic = postTopic(post);
@@ -161,7 +206,7 @@ const FeedPost = ({
     if (now - gestureRef.current.lastTap < DOUBLE_TAP_MS) {
       gestureRef.current.lastTap = 0;
       setBurstKey((k) => k + 1);
-      onLike(post, true);
+      like(true);
     } else {
       gestureRef.current.lastTap = now;
     }
@@ -186,15 +231,17 @@ const FeedPost = ({
       >
         <div className="feed-post-avatar">
           <FeedAvatar author={post.author} size={36} />
-          {onFollow && !post.own && !post.following && (
-            // The iOS card's header A: «Подписаться» is a «+» on the avatar's corner, never in the name's room
+          {native && nativeInfo?.canJoin && !isJoinRequested && (
+            // As iOS 100031 (header A): a «+» on the avatar's corner, only for a channel the reader is not in;
+            // a tap joins it in Telegram. Never for people's posts or one's own.
             <button
               type="button"
               className="feed-follow"
               aria-label={`Подписаться на ${post.author.name}`}
               onClick={(e) => {
                 e.stopPropagation();
-                onFollow(post);
+                setIsJoinRequested(true);
+                void native.join(post);
               }}
             />
           )}
@@ -353,19 +400,37 @@ const FeedPost = ({
   function renderMeta() {
     return (
       <span className="MessageMeta" dir="ltr">
-        {isLive && Boolean(post.stats.views) && (
+        {isLive && Boolean(nativeInfo?.views ?? post.stats.views) && (
           <>
             <i className="icon icon-eye" />
-            <span className="message-views">{formatCount(post.stats.views)}</span>
+            <span className="message-views">{formatCount(nativeInfo?.views ?? post.stats.views)}</span>
           </>
         )}
+        {nativeInfo?.isEdited && <span className="message-signature">изм.</span>}
         <span className="message-time">{formatStamp(post.published_at)}</span>
       </span>
     );
   }
 
   function renderReactions() {
-    const pills = isLive ? reactionPills(post.reaction_counts, { likes: post.stats.likes, liked: post.liked }) : [];
+    if (nativeInfo) {
+      const pills = nativeInfo.reactions.map((r) => ({ ...r, isLike: false }));
+      return (
+        // As in Telegram: no reactions yet (or none allowed), no chip; the double tap and the menu still react
+        <FeedReactions
+          pills={pills}
+          onLike={() => like()}
+          onReact={(pill) => react(pill.emoji, pill.chosen)}
+        >
+          {renderMeta()}
+        </FeedReactions>
+      );
+    }
+    // Телёнок's own posts: only ❤ (as in the app), its count is every like the post has
+    const likes = Math.max(0, Math.floor(Number(post.stats.likes) || 0));
+    const pills = isLive && (likes || post.liked)
+      ? [{ emoji: '❤️', count: likes, chosen: Boolean(post.liked), isLike: true }]
+      : [];
     return (
       <FeedReactions pills={pills} withEmptyLike={isLive} onLike={() => onLike(post)}>
         {renderMeta()}
