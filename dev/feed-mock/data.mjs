@@ -78,7 +78,8 @@ const ch = (id, name, handle, hue, extra = {}) => ({
 });
 
 const ZERNO = ch(1, 'Кофейня «Зерно»', 'zerno_coffee', 0.05, { kind: 'business', verified: true });
-const KAZAN = ch(2, 'Город у реки', 'gorod_u_reki', 0.75);
+// Telegram's peer colour preset 2 (violet): the name and the avatar in it, as Telegram draws them
+const KAZAN = ch(2, 'Город у реки', 'gorod_u_reki', 2.5 / 7, { peer_color: { id: 2 } });
 const RUN = ch(3, 'Бег по утрам', 'run_mornings', 0.45);
 const KINO = ch(4, 'Кино без спойлеров', 'kino_bez', 0.3);
 const IT = ch(5, 'Код на пальцах', 'kod_na_paltsah', 0.62);
@@ -147,6 +148,15 @@ export const POSTS = [
     stats: stats(18900, 954, 64, 210), reason: { kind: 'trending', text: '' }, topics: [], score: 1,
     discussion: { group_id: 2000000002, top_message_id: 7000 }, liked: true,
     reaction_counts: { '❤': 610 }, top_commenters: [people[2], people[4]],
+    // Forwarded, with the post's inline buttons (a callback and a link), as iOS 100031's giveaway post
+    forward: {
+      kind: 'channel', id: 1_000_000_099, name: 'Городские новости', username: 'gorod_news', message_id: 77,
+      url: 'https://t.me/gorod_news/77',
+    },
+    buttons: [
+      [{ text: 'Иду! (1 219)', kind: 'callback', data: 'am9pbg==' }],
+      [{ text: 'Маршрут', kind: 'url', url: 'https://example.com/route' }],
+    ],
   },
   {
     id: '103', author: RUN, channel_message_id: 98, published_at: ago(190), text: t3 + longTail,

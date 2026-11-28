@@ -19,15 +19,19 @@
 }
 
 html.theme-dark .TelenokFeed {
+  // iOS 100031's night surfaces (measured): the screen black, the card #1a1a1a, the comments hairline the screen's
+  --feed-background: #000000;
+  --message-incoming-background: #1a1a1a;
   --feed-capsule: #2c2c31;
-  --feed-capsule-pill: #46464a;
+  --feed-capsule-pill: #4a4a4e; // iOS 100031, measured
   --feed-capsule-edge: rgba(255, 255, 255, 0.04);
   --feed-compose: #3e88f7;
   --feed-hairline: var(--color-background-secondary);
 }
 
-// Telegram iOS's night theme keeps the day's name colours on the cards and in the comments
-html.theme-dark .TelenokFeed.feed-miniapp {
+// Telegram iOS's night theme keeps the day's name colours on the cards and in the comments, in the Mini App and
+// the web client alike
+html.theme-dark .TelenokFeed {
   --color-peer-0: #cc5049;
   --color-peer-1: #d67722;
   --color-peer-2: #955cdb;
@@ -35,6 +39,14 @@ html.theme-dark .TelenokFeed.feed-miniapp {
   --color-peer-4: #309eba;
   --color-peer-5: #368ad1;
   --color-peer-6: #c7508b;
+}
+
+// The presets 7+ (two- and three-colour names) in the Mini App, which has no server config: their base colour
+// (`id % 7`), as their first stripe. The web client takes them all from the server (util/theme.ts).
+.TelenokFeed.feed-miniapp {
+  @for $i from 7 through 25 {
+    --color-peer-#{$i}: var(--color-peer-#{$i % 7});
+  }
 }
 
 html.theme-dark {
@@ -55,9 +67,12 @@ html.theme-dark {
   --feed-header-height: 3.5rem;
   // The capsule's glass over the grouped background and the compose button, as on iOS
   --feed-capsule: #ebebf0;
-  --feed-capsule-pill: #dbdbe0;
+  --feed-capsule-pill: #d9d9de; // iOS 100031, measured
   --feed-capsule-edge: rgba(0, 0, 0, 0.035);
   --feed-compose: #0088ff;
+  // iOS 100031's day surfaces: the grouped grey behind white cards
+  --feed-background: #efeff4;
+  --message-incoming-background: #ffffff;
   // The card's hairline over the comments bar (the bubble's polls separator)
   --feed-hairline: var(--color-borders);
 
@@ -223,7 +238,7 @@ html.theme-dark {
   }
 
   &.feed-miniapp:has(.feed-switch) .feed-list {
-    padding-top: 3.5625rem;
+    padding-top: 3.625rem;
   }
 
   &.feed-miniapp:has(.feed-switch) .feed-pull {
@@ -487,8 +502,15 @@ html.theme-dark {
   }
 
   .feed-post-who {
+    // iOS 100031 sets the lines from floor(avatar middle − lines / 2) and its text nodes draw the glyphs higher
+    // in their line than CSS does: 1 up for the block, the quiet line ⅔ more (measured on its screen)
+    position: relative;
+    top: -1px;
+
     overflow: hidden;
+
     min-width: 0;
+
     line-height: 1.125rem;
 
     .message-title {
@@ -521,6 +543,9 @@ html.theme-dark {
   }
 
   .feed-handle {
+    position: relative;
+    top: -0.0625rem; // ⅔ pt
+
     overflow: hidden;
 
     font-size: 0.8125rem;
@@ -547,9 +572,24 @@ html.theme-dark {
     background: var(--color-text-secondary);
   }
 
+  // No line box under the picture: the text starts 7 pt under it, as in iOS
   .feed-media {
     overflow: hidden;
     margin: 0;
+    line-height: 0;
+
+    .feed-album-more,
+    .feed-video-poster {
+      line-height: normal;
+    }
+
+    // Web A pulls a bubble's media 5 pt up and pushes the text 6 pt down (!important); the feed's card has
+    // its own spacing, as iOS lays it out
+    .media-inner,
+    .Album {
+      margin-top: 0 !important;
+      margin-bottom: 0 !important;
+    }
   }
 
   .feed-picture {
@@ -561,6 +601,7 @@ html.theme-dark {
     display: block;
 
     width: 100%;
+    margin: 0;
     border-radius: 0;
 
     background-color: var(--color-background-secondary);
@@ -677,8 +718,49 @@ html.theme-dark {
     }
   }
 
+  // No reactions: the views and the time end the text's last line, floated as Web A's text meta, in the
+  // status line's 13-point secondary type (FeedReactions.scss), the card 7 under them
+  .feed-text-meta {
+    padding-bottom: 0.4375rem;
+
+    > .MessageMeta {
+      position: relative;
+      top: 0.375rem;
+      bottom: auto;
+
+      float: right;
+      gap: 0.125rem;
+      align-items: flex-end;
+
+      height: 1rem;
+      margin-right: 0;
+      margin-left: 0.5rem;
+      padding: 0;
+
+      font-size: 0.8125rem;
+      line-height: 1rem;
+      color: var(--color-text-meta);
+
+      background: none;
+
+      .message-views,
+      .message-time {
+        font-size: 0.8125rem;
+      }
+
+      .message-views {
+        margin-right: 0.125rem;
+      }
+
+      .icon-eye {
+        margin: 0 -0.0625rem 0.0625rem 0;
+      }
+    }
+  }
+
+  // The text's first line 20 pt under the picture, as iOS (with Web A's 6 pt under a bubble's media)
   .feed-media + .feed-text {
-    padding-top: 0.3125rem;
+    padding-top: 0;
   }
 
   .feed-read-more {
@@ -748,8 +830,9 @@ html.theme-dark {
   }
 
   // The chat's status line under the text: the reaction buttons, the views and the time, 6 above the card's end
+  // As iOS: the status line (reactions, views, time) 5 pt further from the text than Web A's bubble puts it
   .feed-footer {
-    padding: 0.25rem 0.6875rem 0.4375rem;
+    padding: 0.5625rem 0.6875rem 0.4375rem;
   }
 
   .feed-media + .feed-footer {
@@ -770,16 +853,18 @@ html.theme-dark {
   .feed-post .message-content .CommentButton {
     position: relative;
 
+    // iOS 100031's comments footer: 42 high, the 30-point faces 13 from the card's edge and 20 apart,
+    // the 17-point label 94 from the edge
     width: 100%;
-    height: 2.5rem;
+    height: 2.5625rem;
     margin: 0;
-    padding: 0 2.5rem 0 0.75rem;
+    padding: 0 2.5rem 0 0.8125rem;
     border-top: 0;
     border-radius: 0;
 
     font-size: 1.0625rem;
     font-weight: normal;
-    line-height: 2.5rem;
+    line-height: 2.5625rem;
     color: var(--color-links);
 
     background: transparent;
@@ -818,29 +903,29 @@ html.theme-dark {
     }
 
     .recent-repliers {
-      margin: 0 0.5625rem 0 0;
+      margin: 0 0.6875rem 0 0;
 
       .Avatar {
         margin-top: -1px;
         border: 0.125rem solid var(--message-incoming-background, var(--color-background));
 
         &:not(:first-child) {
-          margin-inline-start: -0.75rem;
+          margin-inline-start: -0.625rem;
         }
       }
     }
 
-    // The chat's comments arrow: a bold 7×12 chevron 17 from the card's right edge
+    // The chat's comments arrow: a bold 7×12 chevron 19 from the card's right edge (iOS 100031)
     .CommentButton_right {
       position: absolute;
       top: 0;
-      right: 1.0625rem;
+      right: 1.1875rem;
 
       display: flex;
       align-items: center;
 
       width: 0.5rem;
-      height: 2.5rem;
+      height: 2.5625rem;
 
       &::before {
         content: "";
@@ -945,6 +1030,26 @@ html.theme-dark {
 
   .feed-page-card {
     text-align: left;
+  }
+
+  // An empty tab as iOS draws it (TelenokFeedScreen emptyNode): no card, semibold 17 over regular 15 secondary,
+  // at most 320 wide, at 42% of the free height
+  .feed-state.feed-state-plain {
+    max-width: 22rem;
+    margin: calc((100vh - 12rem) * 0.42) auto 0;
+    padding: 0 1rem;
+    background: none;
+
+    .feed-state-title {
+      margin-bottom: 0.375rem;
+      font-size: 1.0625rem;
+      line-height: 1.375rem;
+    }
+
+    .feed-state-text {
+      font-size: 0.9375rem;
+      line-height: 1.25rem;
+    }
   }
 
   .feed-state-title {

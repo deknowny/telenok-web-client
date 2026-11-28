@@ -4,10 +4,12 @@
 
 import { getGlobal } from '../../global';
 
-import type { ApiChat, ApiMessage, ApiPhoto } from '../../api/types';
-import type { NativeInfo, NativeSource } from './native';
 import type {
-  FeedEntity, FeedEntityKind, FeedImage, FeedMedia, FeedPage, FeedPost,
+  ApiChat, ApiKeyboardButton, ApiMessage, ApiPhoto, ApiTypePeerColor,
+} from '../../api/types';
+import type { CallbackAnswer, NativeInfo, NativeSource } from './native';
+import type {
+  FeedEntity, FeedEntityKind, FeedForward, FeedImage, FeedMedia, FeedPage, FeedPost, PeerColor, PostButton,
 } from './types';
 import { ApiMediaFormat, ApiMessageEntityTypes, MAIN_THREAD_ID } from '../../api/types';
 
@@ -18,7 +20,7 @@ import { selectChatLastMessage } from '../../global/selectors/chats';
 import { getOrderedIds } from '../../util/folderManager';
 import * as mediaLoader from '../../util/mediaLoader';
 import { callApi } from '../../api/gramjs';
-import { initials, isPersonPost } from './helpers';
+import { initials, isPersonPost, peerHue } from './helpers';
 
 const chats = new Map<string, Promise<ApiChat | undefined>>();
 
@@ -37,7 +39,75 @@ function chatOf(post: FeedPost) {
   return chats.get(key)!;
 }
 
-function infoOf(message: ApiMessage): NativeInfo {
+function hexToInt(hex?: string) {
+  return hex ? parseInt(hex.replace('#', ''), 16) : undefined;
+}
+
+/** Web A's peer colour as the feed server's (`PeerColor`): the preset, or a collectible's colours. */
+export function peerColorOf(color: ApiTypePeerColor | undefined): PeerColor | null {
+  if (!color) return null; // eslint-disable-line no-null/no-null -- «no colour of its own»
+  if (color.type === 'regular') {
+    return color.color !== undefined ? { id: color.color } : null; // eslint-disable-line no-null/no-null
+  }
+  return {
+    accent: hexToInt(color.accentColor),
+    colors: color.colors.map((c) => hexToInt(c)!),
+    dark_accent: hexToInt(color.darkAccentColor),
+    dark_colors: color.darkColors?.map((c) => hexToInt(c)!),
+  };
+}
+
+/** «Переслано из …» as Web A has it: the source channel or person by the ids in the forward header. */
+function forwardOf(message: ApiMessage): FeedForward | null {
+  const f = message.forwardInfo;
+  if (!f) return null; // eslint-disable-line no-null/no-null -- not forwarded
+  const global = getGlobal();
+  const peerId = f.fromChatId || f.fromId;
+  const chat = peerId ? global.chats.byId[peerId] : undefined;
+  const user = peerId ? global.users.byId[peerId] : undefined;
+  if (chat) {
+    const username = chat.usernames?.find((u) => u.isActive)?.username;
+    return {
+      kind: 'channel',
+      name: chat.title || '',
+      username,
+      message_id: f.channelPostId ?? f.fromMessageId,
+      url: username ? `https://t.me/${username}${f.channelPostId ? `/${f.channelPostId}` : ''}` : undefined,
+    };
+  }
+  if (user) {
+    const username = user.usernames?.find((u) => u.isActive)?.username;
+    return {
+      kind: 'user',
+      name: [user.firstName, user.lastName].filter(Boolean).join(' '),
+      username,
+      url: username ? `https://t.me/${username}` : undefined,
+    };
+  }
+  if (f.hiddenUserName) return { kind: 'hidden', name: f.hiddenUserName };
+  return null; // eslint-disable-line no-null/no-null -- a source this session does not know
+}
+
+/** Web A's inline button as the feed server's (`PostButton`). */
+function buttonOf(button: ApiKeyboardButton): PostButton {
+  const { action } = button;
+  const out: PostButton = { text: button.text, kind: 'other' };
+  switch (action.type) {
+    case 'url': return { ...out, kind: 'url', url: action.url };
+    case 'urlAuth': return { ...out, kind: 'login_url', url: action.url };
+    case 'webView': return { ...out, kind: 'web_app', url: action.url };
+    case 'callback':
+      return { ...out, kind: 'callback', data: btoa(action.data), requires_password: action.requiresPassword };
+    case 'switchBotInline': return { ...out, kind: 'switch_inline', value: action.query };
+    case 'copy': return { ...out, kind: 'copy', value: action.copyText };
+    case 'game': return { ...out, kind: 'game' };
+    case 'buy': return { ...out, kind: 'buy' };
+    case 'disabled': return { ...out, kind: 'disabled' };
+    default: return out;
+  }
+}
+
+function infoOf(message: ApiMessage, chat?: ApiChat): NativeInfo {
   const reactions = (message.reactions?.results || [])
     .filter((r) => r.reaction.type === 'emoji')
     .map((r) => ({
@@ -50,6 +120,9 @@ function infoOf(message: ApiMessage): NativeInfo {
     reactions,
     views: message.viewsCount,
     isEdited: message.isEdited,
+    peerColor: chat ? peerColorOf(chat.color) : undefined,
+    forward: forwardOf(message),
+    buttons: (message.inlineButtons || []).map((row) => row.map(buttonOf)),
   };
 }
 
@@ -60,7 +133,7 @@ async function fetchInfo(post: FeedPost) {
   const messages = await callApi('fetchMessagesById', { chat, messageIds: [post.channel_message_id] })
     .catch(() => undefined);
   const message = messages?.find((m) => m.id === post.channel_message_id);
-  return message ? { ...infoOf(message), canJoin: Boolean(chat.isNotJoined) } : undefined;
+  return message ? { ...infoOf(message, chat), canJoin: Boolean(chat.isNotJoined) } : undefined;
 }
 
 const nativeTelegram: NativeSource = {
@@ -82,6 +155,18 @@ const nativeTelegram: NativeSource = {
       reactions: next.map((emoticon) => ({ type: 'emoji' as const, emoticon })),
     }).catch(() => undefined);
     return fetchInfo(post);
+  },
+  async callback(post, button): Promise<CallbackAnswer | undefined> {
+    const chat = await chatOf(post);
+    if (!chat || button.kind !== 'callback') return undefined;
+    const answer = await callApi('answerCallbackButton', {
+      chatId: chat.id,
+      accessHash: chat.accessHash,
+      messageId: post.channel_message_id,
+      data: button.data ? atob(button.data) : undefined,
+    }).catch(() => undefined);
+    if (!answer) return undefined;
+    return { message: answer.message, isAlert: Boolean(answer.alert), url: answer.url };
   },
 };
 
@@ -118,12 +203,6 @@ function entitiesOf(message: ApiMessage): FeedEntity[] {
     if (!kind) return [];
     return [{ kind, offset: e.offset, length: e.length, url: 'url' in e ? (e.url) : undefined }];
   });
-}
-
-function hueOf(id: string) {
-  let h = 0;
-  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) % 360;
-  return h;
 }
 
 async function blobUrl(hash?: string) {
@@ -179,7 +258,7 @@ async function postOf(chat: ApiChat, group: ApiMessage[]): Promise<FeedPost> {
   const first = group[0];
   const withText = group.find((m) => m.content.text?.text) || first;
   if (!avatars.has(chat.id)) avatars.set(chat.id, blobUrl(getChatAvatarHash(chat)));
-  const info = infoOf(first);
+  const info = infoOf(first, chat);
   const heart = info.reactions.find((r) => r.emoji === '❤' || r.emoji === '❤️');
   return {
     id: `tg:${chat.id}:${first.id}`,
@@ -190,7 +269,8 @@ async function postOf(chat: ApiChat, group: ApiMessage[]): Promise<FeedPost> {
       handle: chat.usernames?.find((u) => u.isActive)?.username || '',
       verified: Boolean(chat.isVerified),
       initials: initials(chat.title || ''),
-      hue: hueOf(chat.id),
+      hue: peerHue(info.peerColor, chat.id),
+      peer_color: info.peerColor,
       avatar_url: await avatars.get(chat.id),
     },
     channel_message_id: first.id,
@@ -201,6 +281,8 @@ async function postOf(chat: ApiChat, group: ApiMessage[]): Promise<FeedPost> {
     stats: { likes: heart?.count || 0, comments: 0, shares: 0, views: first.viewsCount || 0 },
     liked: Boolean(heart?.chosen),
     reaction_counts: Object.fromEntries(info.reactions.map((r) => [r.emoji, r.count])),
+    forward: info.forward,
+    buttons: info.buttons,
     tg_chat_id: chat.id,
   };
 }

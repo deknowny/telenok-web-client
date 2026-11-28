@@ -6,17 +6,19 @@
 import { memo, useEffect, useRef, useState } from '../../lib/teact/teact';
 
 import type { NativeInfo, NativeSource } from './native';
-import type { FeedImage, FeedPost as FeedPostType } from './types';
+import type { FeedImage, FeedPost as FeedPostType, PostButton } from './types';
 
 import buildClassName from '../../util/buildClassName';
 import {
-  authorLine, collapsePoint, colorIndex, commentsLabel, cutEntities, formatCount, formatDuration, formatStamp,
-  isPersonPost, placeholderGradient, plural, postTopic, withoutTrailingTags,
+  authorLine, cardAuthor, collapsePoint, collectibleAccent, commentsLabel, cutEntities, formatCount, formatDuration,
+  formatTime, forwardLine, isEdited, isPersonPost, peerColorKey, peerHue, placeholderGradient, plural, postTopic,
+  reactionPills, withoutTrailingTags,
 } from './helpers';
 import renderEntities from './renderEntities';
 
 import VerifiedIcon from '../common/VerifiedIcon';
 import FeedAvatar from './FeedAvatar';
+import FeedButtons from './FeedButtons';
 import FeedReactions from './FeedReactions';
 
 import '../middle/message/Message.scss';
@@ -36,6 +38,8 @@ type OwnProps = {
   onOpenMedia: (post: FeedPostType, images: FeedImage[], index: number) => void;
   onMenu: (post: FeedPostType) => void;
   onExpand: (post: FeedPostType) => void;
+  /** A tap on one of the post's inline buttons; resolves when its answer came (the button's spinner till then). */
+  onButton?: (post: FeedPostType, button: PostButton) => Promise<void> | void;
   onVisibility?: (post: FeedPostType, position: number, fraction: number) => void;
   /** Signed in to Telegram (the web client): the post's own reactions, views and «edited». */
   native?: NativeSource;
@@ -107,7 +111,7 @@ function Picture({
 
 const FeedPost = ({
   post, position, isFull, noComments,
-  onLike, onOpenComments, onOpenChannel, onOpenMedia, onMenu, onExpand, onVisibility, native,
+  onLike, onOpenComments, onOpenChannel, onOpenMedia, onMenu, onExpand, onVisibility, onButton, native,
 }: OwnProps) => {
   const ref = useRef<HTMLDivElement>();
   const [isExpanded, setIsExpanded] = useState(Boolean(isFull));
@@ -123,6 +127,7 @@ const FeedPost = ({
   }, [onVisibility, post, position]);
 
   const isLive = !post.status || post.status === 'visible';
+  const [busyButton, setBusyButton] = useState<PostButton | undefined>();
 
   // A channel's post read with the reader's own Telegram session, as the iOS feed does
   const [nativeInfo, setNativeInfo] = useState<NativeInfo | undefined>();
@@ -164,6 +169,17 @@ const FeedPost = ({
   const media = post.media;
   // The hashtags at the end go: the first one is the topic under the author's name, as iOS
   const topic = postTopic(post);
+  // Telegram's data of the post: from Telegram itself when signed in (the web client), else the feed server's
+  const author = nativeInfo?.peerColor !== undefined ? {
+    ...post.author,
+    peer_color: nativeInfo.peerColor,
+    hue: peerHue(nativeInfo.peerColor, post.author.tg_id ?? post.author.hue),
+  } : cardAuthor(post.author);
+  const nameKey = peerColorKey(author);
+  const accent = collectibleAccent(author.peer_color, document.documentElement.classList.contains('theme-dark'));
+  const nameStyle = accent ? `--accent-color: ${accent}` : undefined;
+  const forwarded = forwardLine(nativeInfo?.forward !== undefined ? { ...post, forward: nativeInfo.forward } : post);
+  const buttons = nativeInfo?.buttons ?? post.buttons;
   const text = withoutTrailingTags(post.text || '');
   const entities = cutEntities(post.all_entities || post.entities || [], text.length);
   const cut = isExpanded ? undefined : collapsePoint(text);
@@ -230,7 +246,7 @@ const FeedPost = ({
         onClick={() => onOpenChannel(post)}
       >
         <div className="feed-post-avatar">
-          <FeedAvatar author={post.author} size={36} />
+          <FeedAvatar author={author} size={36} />
           {native && nativeInfo?.canJoin && !isJoinRequested && (
             // As iOS 100031 (header A): a «+» on the avatar's corner, only for a channel the reader is not in;
             // a tap joins it in Telegram. Never for people's posts or one's own.
@@ -247,13 +263,15 @@ const FeedPost = ({
           )}
         </div>
         <div className="feed-post-who">
-          <div className={buildClassName('message-title', `peer-color-${colorIndex(post.author.hue)}`)}>
+          <div className={buildClassName('message-title', `peer-color-${nameKey}`)} style={nameStyle}>
             <span className="sender-title feed-name">{post.author.name}</span>
             {post.author.verified && <VerifiedIcon />}
           </div>
-          {/* The quiet line: the topic, as iOS; else the @username; nothing for a channel without one */}
-          {topic ? <div className="feed-handle feed-topic">{topic}</div>
-            : authorLine(post) && <div className="feed-handle">{authorLine(post)}</div>}
+          {/* The quiet line, as iOS: «Переслано из …» for a forwarded post; else the topic; else the @username;
+              nothing for a channel without one */}
+          {forwarded && <div className="feed-handle feed-forward">{forwarded}</div>}
+          {!forwarded && topic && <div className="feed-handle feed-topic">{topic}</div>}
+          {!forwarded && !topic && authorLine(post) && <div className="feed-handle">{authorLine(post)}</div>}
         </div>
       </div>
     );
@@ -406,17 +424,24 @@ const FeedPost = ({
             <span className="message-views">{formatCount(nativeInfo?.views ?? post.stats.views)}</span>
           </>
         )}
-        {nativeInfo?.isEdited && <span className="message-signature">изм.</span>}
-        <span className="message-time">{formatStamp(post.published_at)}</span>
+        {/* As Telegram's message meta: «изменено 17:24», the time the publication's */}
+        <span className="message-time">
+          {isEdited(post, nativeInfo) && 'изменено '}
+          {formatTime(post.published_at)}
+        </span>
       </span>
     );
   }
 
+  // The reaction capsules as Telegram shows them: none yet (or none allowed), no chip
+  const pills = nativeInfo
+    ? nativeInfo.reactions.map((r) => ({ ...r, isLike: false }))
+    : isLive ? reactionPills(post.reaction_counts, { likes: post.stats.likes, liked: post.liked }) : [];
+
   function renderReactions() {
     if (nativeInfo) {
-      const pills = nativeInfo.reactions.map((r) => ({ ...r, isLike: false }));
       return (
-        // As in Telegram: no reactions yet (or none allowed), no chip; the double tap and the menu still react
+        // The double tap and the menu still react
         <FeedReactions
           pills={pills}
           onLike={() => like()}
@@ -426,13 +451,8 @@ const FeedPost = ({
         </FeedReactions>
       );
     }
-    // Телёнок's own posts: only ❤ (as in the app), its count is every like the post has
-    const likes = Math.max(0, Math.floor(Number(post.stats.likes) || 0));
-    const pills = isLive && (likes || post.liked)
-      ? [{ emoji: '❤️', count: likes, chosen: Boolean(post.liked), isLike: true }]
-      : [];
     return (
-      <FeedReactions pills={pills} withEmptyLike={isLive} onLike={() => onLike(post)}>
+      <FeedReactions pills={pills} onLike={() => onLike(post)}>
         {renderMeta()}
       </FeedReactions>
     );
@@ -456,7 +476,7 @@ const FeedPost = ({
         {!faces.length && <i className="icon icon-comments feed-comments-icon" />}
         {Boolean(faces.length) && (
           <div className="recent-repliers">
-            {faces.map((f) => <FeedAvatar author={f} size={32} />)}
+            {faces.map((f) => <FeedAvatar author={f} size={30} />)}
           </div>
         )}
         <div className="label" dir="auto">{commentsLabel(n)}</div>
@@ -471,6 +491,8 @@ const FeedPost = ({
   const inline = renderInlineMedia();
   const textNodes = renderText();
   const hasText = Boolean(textNodes) || Boolean(inline);
+  // No reactions: the views and the time end the text's last line, as Telegram's message meta (iOS 100032)
+  const metaInText = hasText && !pills.length;
   const commentButton = renderCommentButton();
 
   return (
@@ -492,7 +514,7 @@ const FeedPost = ({
       <div className="message-content-wrapper can-select-text">
         <div
           className={buildClassName(
-            'message-content', `peer-color-${colorIndex(post.author.hue)}`,
+            'message-content', `peer-color-${nameKey}`,
             hasText ? 'text' : 'no-text', visual && 'media', 'has-shadow', 'has-solid-background',
             commentButton && 'has-comments', 'has-footer', 'feed-bubble',
           )}
@@ -508,17 +530,34 @@ const FeedPost = ({
             )}
             {visual && <div className="feed-media">{visual}</div>}
             {hasText && (
-              <div className="text-content clearfix feed-text" dir="auto">
+              <div
+                className={buildClassName('text-content clearfix feed-text', metaInText && 'feed-text-meta')}
+                dir="auto"
+              >
                 {textNodes}
                 {inline}
+                {metaInText && renderMeta()}
               </div>
             )}
-            <div className="feed-footer">{renderReactions()}</div>
+            {!metaInText && <div className="feed-footer">{renderReactions()}</div>}
           </div>
           {commentButton}
           {Boolean(burstKey) && <span key={burstKey} className="feed-burst" aria-hidden>❤️</span>}
         </div>
       </div>
+      {isLive && buttons?.length ? (
+        <FeedButtons
+          rows={buttons}
+          busy={busyButton}
+          onClick={(button) => {
+            if (!onButton || busyButton) return;
+            const result = onButton(post, button);
+            if (!result) return;
+            setBusyButton(button);
+            void result.finally(() => setBusyButton(undefined));
+          }}
+        />
+      ) : undefined}
     </div>
   );
 };

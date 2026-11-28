@@ -11,7 +11,7 @@ import {
 import type { ReportReason } from './api';
 import type { NativeSource } from './native';
 import type {
-  FeedEmpty, FeedImage, FeedPost as FeedPostType, FeedScope, MineWeek,
+  FeedEmpty, FeedImage, FeedPost as FeedPostType, FeedScope, MineWeek, PostButton,
 } from './types';
 import { LoadMoreDirection } from '../../types';
 
@@ -22,7 +22,7 @@ import {
   signal, trackVisibility,
 } from './api';
 import {
-  commentsLabel, isPersonPost, personUrl, postLink, shareLink,
+  commentsLabel, isPersonPost, personUrl, postLink, postUrl, shareLink,
 } from './helpers';
 import {
   BOT, closeMiniApp, haptic, openExternalLink, openMessengerLink, setNativeBack,
@@ -300,6 +300,43 @@ const Feed = ({
     openMessengerLink(link);
   }, [showToast]);
 
+  // The post's inline buttons do what they do in Telegram: a link opens; a callback goes to the bot as the reader
+  // when the web client is signed in (its answer as a toast, an alert or a link). In the Mini App and for a guest,
+  // and for what needs the chat itself (a game, a payment, a web app, an inline query), the post opens in Telegram,
+  // where the same button works.
+  const handleButton = useCallback((post: FeedPostType, button: PostButton): Promise<void> | void => {
+    const openLink = (url: string) => (/^https?:\/\/(t\.me|telegram\.me)\//i.test(url)
+      ? openMessengerLink(url) : openExternalLink(url));
+    const openPost = () => {
+      const link = postUrl(post) || personUrl(post);
+      if (link) openMessengerLink(link);
+      else showToast('Закрытый канал');
+    };
+    switch (button.kind) {
+      case 'url':
+        if (button.url) openLink(button.url);
+        return undefined;
+      case 'copy':
+        if (button.value) {
+          void navigator.clipboard?.writeText(button.value).then(() => showToast('Скопировано'), () => undefined);
+        }
+        return undefined;
+      case 'callback':
+        if (native?.callback && !button.requires_password) {
+          return native.callback(post, button).then((answer) => {
+            if (answer?.url) openLink(answer.url);
+            else if (answer?.message && answer.isAlert) window.alert(answer.message);
+            else if (answer?.message) showToast(answer.message);
+          });
+        }
+        openPost();
+        return undefined;
+      default:
+        openPost();
+        return undefined;
+    }
+  }, [native, showToast]);
+
   const handleOpenComments = useCallback((post: FeedPostType) => {
     signal('open_post', post);
     openScreen({ kind: 'thread', post }, post.stats.comments ? commentsLabel(post.stats.comments) : 'Комментарии');
@@ -433,6 +470,7 @@ const Feed = ({
         onMenu={handleMenu}
         onExpand={handleExpand}
         onVisibility={handleVisibility}
+        onButton={handleButton}
         native={native}
       />
     );
@@ -448,18 +486,13 @@ const Feed = ({
     );
   }
 
-  function renderSubscriptionsEmpty(empty?: FeedEmpty) {
-    // Signed in: «Подписки» are the reader's own channels, as in iOS
-    if (native?.subscriptions) {
-      return renderState('Здесь будут ваши каналы', 'Новые посты каналов, на которые вы подписаны.');
-    }
-    if (empty?.kind === 'guest') return renderState('Подписки', empty.text);
-    if (empty?.kind === 'no_posts') return renderState('Пока тихо', empty.text);
-    return renderState(
-      'Здесь будут ваши подписки',
-      'Нажмите «+» у автора во вкладке «Новое».',
-      'Открыть «Новое»',
-      () => switchTab(0),
+  function renderSubscriptionsEmpty() {
+    // As iOS (Telenok.Feed.FollowingEmpty*): the title and the text on the page itself, no card, no button
+    return (
+      <div className="feed-state feed-state-plain">
+        <h3 className="feed-state-title">Здесь будут ваши каналы</h3>
+        <p className="feed-state-text">Новые посты каналов, на которые вы подписаны, — от свежих к старым.</p>
+      </div>
     );
   }
 
@@ -527,26 +560,13 @@ const Feed = ({
       );
     } else if (tab.isDone && !tab.posts.length) {
       footer = scope === 'subscriptions'
-        ? renderSubscriptionsEmpty(tab.empty)
+        ? renderSubscriptionsEmpty()
         : scope === 'mine' ? renderMineEmpty(tab.empty) : renderState(
           'Лента пока пуста',
           'Напишите первый пост — его увидят читатели Телёнка.',
           'Написать пост',
           writePost,
         );
-    } else if (tab.isDone && scope !== 'mine') {
-      footer = <div className="feed-service">Вы посмотрели всё новое</div>;
-    } else if (tab.isDone && variant !== 'column') {
-      // The Mini App's header has no menu (as the iOS feed): connecting a channel is here, under the reader's posts
-      footer = (
-        <button
-          type="button"
-          className="feed-service feed-service-link"
-          onClick={() => openScreen({ kind: 'connect' }, 'Подключить канал')}
-        >
-          Подключить канал
-        </button>
-      );
     } else if (tab.isLoading && !tab.posts.length) {
       footer = renderSkeleton();
     } else if (tab.isLoading) {
@@ -592,6 +612,7 @@ const Feed = ({
             onOpenMedia={handleOpenMedia}
             onMenu={handleMenu}
             onExpand={handleExpand}
+            onButton={handleButton}
             native={native}
           />
           <FeedComments post={post} onTitle={setTitle} />
